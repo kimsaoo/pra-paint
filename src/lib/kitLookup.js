@@ -1,55 +1,29 @@
 /**
  * 키트 정보 / 크기 자동 조회
  *
- * 방식: Tavily 검색 API(무료 월 1,000 크레딧)로 웹 페이지를 찾고,
- *       Gemini Flash-Lite(무료 등급, 검색 도구 없이)가 검색 결과 본문만 근거로 JSON을 정리한다.
- *       Gemini 3 계열의 Google 검색 기반 조회가 무료 등급에서 막혀(429, 한도 0) 이 방식으로 전환.
- *
- * VITE_TAVILY_API_KEY가 없으면 이전 방식(Gemini 검색 기반 조회)으로 동작한다.
+ * 방식: Tavily 검색으로 웹 페이지를 찾고, Gemini Flash-Lite(검색 도구 없이)가 검색 결과 본문만 근거로 JSON을 정리한다.
+ * 두 API 모두 중계 서버(Cloudflare Worker)를 거쳐 호출한다. 키는 브라우저 코드에 없다.
  */
-import {
-  fetchWithRetry,
-  buildQuotaErrorMessage,
-  combineDims,
-  scaleDenominator,
-  searchKitInfoGrounded,
-  searchKitDimensionsGrounded,
-} from './gemini';
+import { fetchWithRetry, buildQuotaErrorMessage, combineDims, scaleDenominator } from './gemini';
+import { proxyFetch, proxyReady } from './proxy';
 
 // 정리용 모델 (무료 등급). 첫 모델이 과부하(503)면 다음 모델로 전환
 const EXTRACT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
-const TAVILY_URL = 'https://api.tavily.com/search';
 
-export const usingTavily = () => !!import.meta.env.VITE_TAVILY_API_KEY;
+export const lookupReady = () => proxyReady();
 
-/** Tavily 검색. 반환: [{ title, url, content }] */
+/** Tavily 검색 (중계 서버 경유). 반환: [{ title, url, content, raw }] */
 export async function tavilySearch(query, { maxResults = 5, includeDomains } = {}) {
-  const key = import.meta.env.VITE_TAVILY_API_KEY;
-  if (!key) throw new Error('Tavily API 키가 설정되지 않았습니다. .env와 GitHub Secrets의 VITE_TAVILY_API_KEY를 확인해주세요.');
-  let res;
-  try {
-    res = await fetch(TAVILY_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        query,
-        search_depth: 'basic', // 1 크레딧
-        max_results: maxResults,
-        include_answer: false,
-        include_raw_content: true, // 짧은 요약만으로는 정보가 빠지는 경우가 많아 본문 포함
-        ...(includeDomains ? { include_domains: includeDomains } : {}),
-      }),
-    });
-  } catch (err) {
-    console.error('[Tavily] 요청 실패', err);
-    throw new Error(
-      'Tavily 검색 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고, 계속되면 브라우저에서 직접 호출이 막힌 것(CORS)일 수 있습니다. F12 Console의 [Tavily] 줄을 알려주세요.',
-    );
-  }
+  const res = await proxyFetch('/tavily', {
+    query,
+    max_results: maxResults,
+    include_raw_content: true, // 짧은 요약만으로는 정보가 빠지는 경우가 많아 본문 포함
+    ...(includeDomains ? { include_domains: includeDomains } : {}),
+  });
   if (!res.ok) {
     const t = await res.text().catch(() => '');
     console.error(`[Tavily] ${res.status}`, t);
-    if (res.status === 401) throw new Error('Tavily API 키가 올바르지 않습니다. 키를 다시 확인해주세요.');
+    if (res.status === 401) throw new Error('중계 서버에 등록된 Tavily 키가 올바르지 않습니다. 키를 다시 등록하세요.');
     if (res.status === 429) throw new Error('Tavily 검색 요청이 너무 잦습니다. 잠시 후 다시 시도해주세요.');
     if (res.status === 432 || res.status === 433)
       throw new Error('Tavily 이번 달 무료 크레딧(1,000)을 모두 썼습니다. 다음 달 1일에 초기화됩니다.');
@@ -80,8 +54,6 @@ function resultsToContext(results) {
 
 /** Gemini Flash-Lite로 JSON 추출 (검색 도구 없음) */
 async function extractJson(prompt) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) throw new Error('Gemini API 키가 설정되지 않았습니다. .env의 VITE_GEMINI_API_KEY를 확인해주세요.');
   const body = {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
@@ -89,8 +61,7 @@ async function extractJson(prompt) {
   let res;
   let model;
   for (model of EXTRACT_MODELS) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-    res = await fetchWithRetry(url, body);
+    res = await fetchWithRetry(model, body);
     // 과부하(503, 500)나 모델 없음(404)이면 다음 모델로
     if (![503, 500, 404].includes(res.status)) break;
     console.warn(`[Gemini] ${model} ${res.status}, 다음 모델로 전환`);
@@ -121,7 +92,7 @@ const RULE = `아래 [검색 결과]에 실제로 적힌 내용만 근거로 답
 
 /** 키트 정보 조회. 반환: { fields, sources } (기존 searchKitInfo와 같은 형태) */
 export async function searchKitInfo(manufacturer, query) {
-  if (!usingTavily()) return searchKitInfoGrounded(manufacturer, query);
+  if (!lookupReady()) throw new Error('중계 서버 주소가 설정되지 않아 자동 조회를 쓸 수 없습니다.');
   if (!query?.trim()) throw new Error('품번 또는 품명을 먼저 입력해주세요.');
 
   // ① Scalemates 안에서만 검색 ② 일반 웹(제조사, 판매처) 검색 → 합쳐서 Scalemates 결과를 앞에 둠 (2 크레딧)
@@ -164,7 +135,7 @@ ${resultsToContext(results)}`);
  * 반환 형태는 기존 searchKitDimensions와 같음
  */
 export async function searchKitDimensions(manufacturer, kitName, scale) {
-  if (!usingTavily()) return searchKitDimensionsGrounded(manufacturer, kitName, scale);
+  if (!lookupReady()) throw new Error('중계 서버 주소가 설정되지 않아 자동 조회를 쓸 수 없습니다.');
   if (!kitName?.trim()) throw new Error('품명을 먼저 입력해주세요.');
 
   // ① 킷 자체 크기 + 실물 명칭
@@ -214,7 +185,7 @@ ${resultsToContext(r2)}`);
 
 /** 검색 연결 시험: Tavily 직접 호출이 브라우저에서 되는지 확인 (1 크레딧 사용) */
 export async function testSearchConnection() {
-  if (!usingTavily()) return 'Tavily 키가 설정되지 않아 이전 방식(Gemini 검색 기반 조회)을 사용 중입니다.';
+  if (!lookupReady()) return '중계 서버 주소(VITE_PROXY_URL)가 설정되지 않았습니다.';
   const results = await tavilySearch('Tamiya 35216 Tiger I scalemates', { maxResults: 3 });
   return `연결 성공: 검색 결과 ${results.length}건 (예: ${results[0]?.title || '없음'})`;
 }

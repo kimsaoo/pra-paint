@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import PaintFormFields, { emptyPaintForm, isPaintFormValid } from './PaintForm';
-import { BrandChip, OwnedBadge, ColorSwatch, PaintCap } from './Common';
+import { BrandChip, OwnedBadge, ColorSwatch, PaintCap, useOverlayClose } from './Common';
 import { addItem, updateItem, deleteItem } from '../lib/useCollection';
 import { linkSimilarPaints, unlinkSimilarPaints, setSimilarVerified } from '../lib/paintLinks';
 import { getSimilarPaints, findSimilarCandidates } from '../lib/matching';
@@ -116,8 +116,10 @@ export default function PaintEditModal({ paint, forceOwned, allPaints, byId, man
     setSimilarQuery('');
   }
 
+  const overlayClose = useOverlayClose(onClose);
+
   return (
-    <div className="modal-overlay" onClick={() => onClose()}>
+    <div className="modal-overlay" {...overlayClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">{paint ? '도료 수정' : '도료 추가'}</div>
 

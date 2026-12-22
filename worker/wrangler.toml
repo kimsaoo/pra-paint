@@ -1,0 +1,16 @@
+# Next Build 중계 서버 설정 (Cloudflare Workers 무료 요금제)
+# 이 파일에는 비밀 값을 넣지 않습니다. 키는 아래 명령으로 Cloudflare에만 저장합니다.
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put TAVILY_API_KEY
+
+name = "next-build-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "pra-paint"
+# 앱에 Google 로그인한 뒤 계정 화면에 표시되는 UID를 넣습니다 (여러 개면 쉼표로 구분)
+OWNER_UIDS = "여기에_UID_입력"
+# 이 사이트에서 온 브라우저 요청만 허용 (로컬 개발 주소 포함)
+ALLOWED_ORIGINS = "https://kimsaoo.github.io,http://localhost:5173"

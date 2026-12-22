@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ensureAuth } from './firebase';
+import { watchAuth, signInWithGoogle, logout } from './firebase';
 import { useCollection } from './lib/useCollection';
 import { seedInitialData } from './lib/seedData';
 import { ensureManufacturerLists } from './lib/bootstrapManufacturers';
@@ -10,7 +10,8 @@ import AllPaints from './components/AllPaints';
 import KitManager from './components/KitManager';
 import Wishlist from './components/Wishlist';
 import ManufacturerManager from './components/ManufacturerManager';
-import { Palette, ShoppingBag, Box, Factory, Database } from 'lucide-react';
+import AccountModal from './components/AccountModal';
+import { Palette, ShoppingBag, Box, Factory, Database, UserRound, LogIn, ShieldAlert, LogOut } from 'lucide-react';
 
 const TABS = [
   { key: 'all', label: '도료', Icon: Palette },
@@ -31,17 +32,29 @@ function BrandMark({ size = 28 }) {
 }
 
 export default function App() {
-  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState(undefined); // undefined: 확인 중, null: 로그인 안 됨
+  const [signingIn, setSigningIn] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [tab, setTab] = useState('all');
+  const authReady = !!user;
 
-  useEffect(() => {
-    ensureAuth()
-      .then(() => setAuthReady(true))
-      .catch((err) => console.error('인증 실패', err));
-  }, []);
+  useEffect(() => watchAuth((u) => setUser(u || null)), []);
 
-  const { data: kits, loading: kitsLoading } = useCollection('kits', authReady);
+  async function handleSignIn() {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      console.error('로그인 실패', err);
+      if (err?.code !== 'auth/popup-closed-by-user' && err?.code !== 'auth/cancelled-popup-request')
+        alert(`로그인하지 못했습니다 (${err?.code || err?.message}).`);
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
+  const { data: kits, loading: kitsLoading, error: kitsError } = useCollection('kits', authReady);
   const { data: paints, loading: paintsLoading } = useCollection('paints', authReady);
   const { data: kitPaintLinks, loading: linksLoading } = useCollection('kitPaintLinks', authReady);
   const { data: paintManufacturers, loading: pmLoading } = useCollection('paintManufacturers', authReady);
@@ -57,14 +70,15 @@ export default function App() {
     manufacturers: paintManufacturers.length + kitManufacturers.length,
   };
 
+  const denied = kitsError?.code === 'permission-denied';
   const loading = !authReady || kitsLoading || paintsLoading || linksLoading || pmLoading || kmLoading;
-  const isEmpty = authReady && !loading && paints.length === 0;
+  const isEmpty = authReady && !loading && !denied && paints.length === 0;
 
   const seedLockRef = useRef(false);
   const bootstrappedRef = useRef(false);
 
   useEffect(() => {
-    if (!loading && !bootstrappedRef.current) {
+    if (!loading && !denied && !bootstrappedRef.current) {
       bootstrappedRef.current = true;
       ensureManufacturerLists(paints, kits).catch((err) => console.error('제조사 부트스트랩 실패', err));
     }
@@ -83,6 +97,48 @@ export default function App() {
       setSeeding(false);
       seedLockRef.current = false;
     }
+  }
+
+  if (user === undefined) {
+    return (
+      <div className="loading-screen">
+        <Spinner />
+        <div>로그인 확인 중...</div>
+      </div>
+    );
+  }
+
+  if (user === null) {
+    return (
+      <div className="loading-screen login-screen">
+        <BrandMark size={44} />
+        <h1 style={{ margin: 0 }}>Next Build</h1>
+        <p className="text-dim" style={{ maxWidth: 320, textAlign: 'center' }}>
+          본인 계정으로만 쓰는 앱입니다. Google 계정으로 로그인하세요.
+        </p>
+        <button className="btn primary" onClick={handleSignIn} disabled={signingIn}>
+          <LogIn size={16} className="ico" aria-hidden="true" />
+          {signingIn ? '로그인 중...' : 'Google로 로그인'}
+        </button>
+      </div>
+    );
+  }
+
+  if (denied) {
+    return (
+      <div className="loading-screen login-screen">
+        <ShieldAlert size={40} className="ico" aria-hidden="true" />
+        <h1 style={{ margin: 0, fontSize: 18 }}>접근 권한이 없는 계정입니다</h1>
+        <p className="text-dim" style={{ maxWidth: 360, textAlign: 'center' }}>
+          {user.email} 계정은 이 앱의 데이터에 접근할 수 없습니다. 본인 계정이라면 아래 UID를 Firestore 규칙과 중계 서버 설정에 등록하세요.
+        </p>
+        <code style={{ wordBreak: 'break-all', maxWidth: 360, textAlign: 'center' }}>{user.uid}</code>
+        <button className="btn" onClick={() => logout()}>
+          <LogOut size={14} className="ico" aria-hidden="true" />
+          다른 계정으로 로그인
+        </button>
+      </div>
+    );
   }
 
   if (loading) {
@@ -107,6 +163,11 @@ export default function App() {
         <button className="btn primary" onClick={handleSeed} disabled={seeding}>
           {seeding ? '불러오는 중...' : '초기 데이터 불러오기'}
         </button>
+        <p className="text-dim" style={{ maxWidth: 320 }}>백업 파일이 있다면 초기 데이터 대신 백업에서 복원하세요.</p>
+        <button className="btn" onClick={() => setShowAccount(true)}>
+          백업에서 복원
+        </button>
+        {showAccount && <AccountModal user={user} onClose={() => setShowAccount(false)} />}
       </div>
     );
   }
@@ -121,6 +182,9 @@ export default function App() {
             도료 {paints.length} (보유 {ownedCount}), 킷 {kits.length}
           </p>
         </div>
+        <button className="icon-btn header-account" aria-label="계정과 데이터" onClick={() => setShowAccount(true)}>
+          <UserRound size={20} className="ico" aria-hidden="true" />
+        </button>
       </header>
 
       <main className="app-main">
@@ -171,9 +235,17 @@ export default function App() {
           </button>
         ))}
         <div className="nav-foot">
-          보유 도료 {ownedCount} / 전체 {paints.length}
+          <div>
+            보유 도료 {ownedCount} / 전체 {paints.length}
+          </div>
+          <button className="nav-account" onClick={() => setShowAccount(true)}>
+            <UserRound size={16} className="ico" aria-hidden="true" />
+            <span>{user.email || '계정'}</span>
+          </button>
         </div>
       </nav>
+
+      {showAccount && <AccountModal user={user} onClose={() => setShowAccount(false)} />}
     </>
   );
 }

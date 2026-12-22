@@ -1,3 +1,4 @@
+import { proxyFetch, proxyReady } from './proxy';
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const SEARCH_MODEL = 'gemini-3.5-flash'; // 구글 검색 그라운딩은 flash-lite보다 flash 계열에서 안정적으로 지원됨
 
@@ -44,13 +45,9 @@ export function buildQuotaErrorMessage(errText, modelName, { grounding = false }
 }
 
 /** 429 오류 중 분당 한도일 때만 한 번 재시도 (한도 0이나 일일 한도는 재시도해도 소용없으므로 바로 반환) */
-export async function fetchWithRetry(url, body, { retryDelayMs = 4000 } = {}) {
-  const doFetch = () =>
-    fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+export async function fetchWithRetry(model, body, { retryDelayMs = 4000 } = {}) {
+  // 키 없이 중계 서버를 통해 호출 (키는 중계 서버에만 있음)
+  const doFetch = () => proxyFetch(`/gemini/${model}`, body);
 
   let res = await doFetch();
   // 503(모델 과부하), 500은 일시적인 경우가 많아 1.5초, 4초 간격으로 최대 2번 재시도
@@ -82,12 +79,8 @@ const PROMPT = `이 이미지는 프라모델 설명서에 있는 도료 지정�
  * 이미지(base64 JPEG)에서 도료 목록을 추출. 실패 시 에러 throw.
  */
 export async function extractPaintsFromImage(base64Jpeg) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('Gemini API 키가 설정되지 않았습니다. .env의 VITE_GEMINI_API_KEY를 확인해주세요.');
-  }
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+  if (!proxyReady()) throw new Error('중계 서버 주소(VITE_PROXY_URL)가 설정되지 않아 Gemini 기능을 쓸 수 없습니다.');
+  const model = GEMINI_MODEL;
   const body = {
     contents: [
       {
@@ -97,7 +90,7 @@ export async function extractPaintsFromImage(base64Jpeg) {
     generationConfig: { temperature: 0.1 },
   };
 
-  const res = await fetchWithRetry(url, body);
+  const res = await fetchWithRetry(model, body);
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -178,10 +171,7 @@ export function scaleDenominator(scale) {
  * 반환: { length, width, height, source: 'kit'|'calculated', note, real, sources }
  */
 export async function searchKitDimensionsGrounded(manufacturer, kitName, scale) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('Gemini API 키가 설정되지 않았습니다. .env의 VITE_GEMINI_API_KEY를 확인해주세요.');
-  }
+  if (!proxyReady()) throw new Error('중계 서버 주소(VITE_PROXY_URL)가 설정되지 않아 Gemini 기능을 쓸 수 없습니다.');
   if (!kitName?.trim()) throw new Error('품명을 먼저 입력해주세요.');
   const denom = scaleDenominator(scale);
 
@@ -193,14 +183,13 @@ export async function searchKitDimensionsGrounded(manufacturer, kitName, scale) 
 {"kit": {"length": mm숫자또는null, "width": mm숫자또는null, "height": mm숫자또는null},
  "real": {"name": "실물 명칭", "length": m숫자또는null, "width": m숫자또는null, "height": m숫자또는null},
  "note": "어디서 확인했는지 한 줄"}`;
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${SEARCH_MODEL}:generateContent?key=${apiKey}`;
+  const model = SEARCH_MODEL;
   const body = {
     contents: [{ parts: [{ text: prompt }] }],
     tools: [{ google_search: {} }],
     generationConfig: { temperature: 0.1 },
   };
-  const res = await fetchWithRetry(url, body);
+  const res = await fetchWithRetry(model, body);
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     if (res.status === 429) throw new Error(buildQuotaErrorMessage(errText, SEARCH_MODEL, { grounding: true }));
@@ -227,10 +216,7 @@ export async function searchKitDimensionsGrounded(manufacturer, kitName, scale) 
 }
 
 export async function searchKitInfoGrounded(manufacturer, query) {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('Gemini API 키가 설정되지 않았습니다. .env의 VITE_GEMINI_API_KEY를 확인해주세요.');
-  }
+  if (!proxyReady()) throw new Error('중계 서버 주소(VITE_PROXY_URL)가 설정되지 않아 Gemini 기능을 쓸 수 없습니다.');
   if (!query?.trim()) throw new Error('품번 또는 품명을 먼저 입력해주세요.');
 
   const prompt = `프라모델 키트 "${manufacturer || ''} ${query}"의 정보를 웹에서 검색해줘.
@@ -252,14 +238,13 @@ export async function searchKitInfoGrounded(manufacturer, query) {
   "note": "어디서 확인했는지 한 줄"
 }
 dimensions는 완성 크기(mm)가 검색 결과에 명시된 경우에만 채워.`;
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${SEARCH_MODEL}:generateContent?key=${apiKey}`;
+  const model = SEARCH_MODEL;
   const body = {
     contents: [{ parts: [{ text: prompt }] }],
     tools: [{ google_search: {} }],
     generationConfig: { temperature: 0.1 },
   };
-  const res = await fetchWithRetry(url, body);
+  const res = await fetchWithRetry(model, body);
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     if (res.status === 429) throw new Error(buildQuotaErrorMessage(errText, SEARCH_MODEL, { grounding: true }));

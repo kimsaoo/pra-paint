@@ -29,11 +29,14 @@ jobs:
           VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
-          VITE_TAVILY_API_KEY: ${{ secrets.VITE_TAVILY_API_KEY }}
+          # Gemini, Tavily 키는 넣지 않음 (중계 서버에만 보관). 아래 두 값은 비밀이 아님
+          VITE_PROXY_URL: ${{ secrets.VITE_PROXY_URL }}
+          VITE_APPCHECK_SITE_KEY: ${{ secrets.VITE_APPCHECK_SITE_KEY }}
 
       - name: Deploy
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
+          # gh-pages 브랜치 이력을 남기지 않음 (예전 빌드에 들어 있던 노출 키가 이력에 계속 남지 않도록)
+          force_orphan: true

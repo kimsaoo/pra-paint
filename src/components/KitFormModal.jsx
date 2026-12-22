@@ -11,8 +11,9 @@ import {
   normalizeKitStatus,
   showsPriority,
 } from '../lib/constants';
-import { searchKitDimensions, searchKitInfo, testSearchConnection, usingTavily } from '../lib/kitLookup';
+import { searchKitDimensions, searchKitInfo, testSearchConnection, lookupReady } from '../lib/kitLookup';
 import { AlertTriangle, Search, Ruler, PlugZap } from 'lucide-react';
+import { useOverlayClose } from './Common';
 
 function todayDot() {
   const d = new Date();
@@ -273,9 +274,10 @@ export default function KitFormModal({ form, setForm, kitManufacturers, kits = [
   }
 
   const has = (k) => autoFields.has(k);
+  const overlayClose = useOverlayClose(onCancel);
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
+    <div className="modal-overlay" {...overlayClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">{isNew ? '킷 추가' : '킷 수정'}</div>
 
@@ -337,7 +339,7 @@ export default function KitFormModal({ form, setForm, kitManufacturers, kits = [
             </div>
             <div className="text-faint mt-4">제조사를 먼저 고르면 더 정확합니다. 비어 있는 칸만 채우고, 입력한 값은 바꾸지 않습니다. 크기는 킷 정보에 없으면 실물 크기를 스케일로 환산해 채웁니다.</div>
             <div className="text-faint mt-4" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span>검색 방식: {usingTavily() ? 'Tavily 검색 + Gemini Flash-Lite' : 'Gemini 검색 기반 조회'}</span>
+              <span>검색 방식: {lookupReady() ? 'Tavily 검색 + Gemini Flash-Lite (중계 서버 경유)' : '중계 서버 미설정 (자동 조회 사용 불가)'}</span>
               <button className="btn sm" onClick={runConnectionTest} disabled={testing}>
                 <PlugZap size={13} className="ico" aria-hidden="true" />
                 {testing ? '시험 중...' : '검색 연결 시험'}

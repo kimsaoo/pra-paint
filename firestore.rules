@@ -1,12 +1,16 @@
 rules_version = '2';
 
-// 익명 인증을 포함해 "로그인된 사용자"만 읽기/쓰기 가능.
-// 개인용 앱이라 세밀한 사용자별 권한 분리는 하지 않았습니다.
-// Firebase 콘솔 > Firestore Database > 규칙 탭에 이 내용을 붙여넣고 게시하세요.
+// 본인 계정만 읽기/쓰기 가능 (2026-12 보안 강화)
+// - 익명 로그인 사용 안 함. Google 로그인한 본인 UID만 허용
+// - OWNER_UID 자리에 앱의 계정 화면(또는 권한 없음 화면)에 표시되는 UID를 넣고
+//   Firebase 콘솔 > Firestore Database > 규칙 탭에 붙여넣은 뒤 게시하세요.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null && request.auth.uid == 'OWNER_UID';
+    }
     match /{document=**} {
-      allow read, write: if request.auth != null;
+      allow read, write: if isOwner();
     }
   }
 }

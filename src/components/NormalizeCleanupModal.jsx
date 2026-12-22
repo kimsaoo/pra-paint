@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { planNormalizationCleanup, applyNormalizationCleanup } from '../lib/normalizeCleanup';
 import { BrandChip } from './Common';
 import { Sparkles } from 'lucide-react';
+import { useOverlayClose } from './Common';
 
 export default function NormalizeCleanupModal({ paints, kitPaintLinks, onClose }) {
   const plan = useMemo(() => planNormalizationCleanup(paints), [paints]);
@@ -23,8 +24,10 @@ export default function NormalizeCleanupModal({ paints, kitPaintLinks, onClose }
     }
   }
 
+  const overlayClose = useOverlayClose(() => !applying && onClose());
+
   return (
-    <div className="modal-overlay" onClick={() => !applying && onClose()}>
+    <div className="modal-overlay" {...overlayClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title"><Sparkles size={18} className="ico" aria-hidden="true" />코드 정규화 / 중복 정리</div>
 

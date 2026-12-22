@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { brandColorVar, brandInitials } from '../lib/constants';
 import { approximateColorFromName } from '../lib/colorWords';
 import { Check, X, ShoppingBag } from 'lucide-react';
@@ -105,4 +105,23 @@ export function SimilarTooltip({ similarPaints }) {
       </span>
     </span>
   );
+}
+
+
+/**
+ * 모달 바깥(어두운 배경) 클릭 시 닫기.
+ * 입력칸에서 글자를 드래그로 선택하다가 마우스를 바깥에서 놓으면 브라우저가 배경 클릭으로 처리해
+ * 창이 닫히던 문제를 막기 위해, 누르기와 떼기가 모두 배경에서 일어났을 때만 닫는다.
+ */
+export function useOverlayClose(onClose) {
+  const downOnOverlay = useRef(false);
+  return {
+    onMouseDown: (e) => {
+      downOnOverlay.current = e.target === e.currentTarget;
+    },
+    onClick: (e) => {
+      if (downOnOverlay.current && e.target === e.currentTarget) onClose();
+      downOnOverlay.current = false;
+    },
+  };
 }

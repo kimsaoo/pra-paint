@@ -1162,3 +1162,25 @@ body { word-break: keep-all; overflow-wrap: anywhere; }
 .kit-prio.draggable:active { cursor: grabbing; }
 .kit-prio .prio-grip { opacity: 0.8; }
 .kit-dragging .kit-card { border-color: var(--accent); box-shadow: var(--shadow-pop); opacity: 0.95; }
+
+/* ===== 로그인, 계정 ===== */
+.login-screen { gap: 14px; padding: 24px; text-align: center; }
+.header-account { margin-left: auto; }
+.nav-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  text-align: left;
+}
+.nav-account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-account:hover { color: var(--text); border-color: var(--border-strong); }
