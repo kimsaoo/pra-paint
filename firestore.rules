@@ -7,7 +7,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function isOwner() {
-      return request.auth != null && request.auth.uid == 'OWNER_UID';
+      return request.auth != null && request.auth.uid == '9JZaNsUuiwZ523rYg73gLqA5ykt1';
     }
     match /{document=**} {
       allow read, write: if isOwner();

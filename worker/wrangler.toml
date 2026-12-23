@@ -11,6 +11,6 @@ workers_dev = true
 [vars]
 FIREBASE_PROJECT_ID = "pra-paint"
 # 앱에 Google 로그인한 뒤 계정 화면에 표시되는 UID를 넣습니다 (여러 개면 쉼표로 구분)
-OWNER_UIDS = "여기에_UID_입력"
+OWNER_UIDS = "9JZaNsUuiwZ523rYg73gLqA5ykt1"
 # 이 사이트에서 온 브라우저 요청만 허용 (로컬 개발 주소 포함)
 ALLOWED_ORIGINS = "https://kimsaoo.github.io,http://localhost:5173"
