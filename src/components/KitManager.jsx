@@ -1,17 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DndContext, closestCenter, PointerSensor, TouchSensor, KeyboardSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { writeBatch, doc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { addItem, updateItem, deleteItem } from '../lib/useCollection';
-import { BrandChip, OwnedBadge, AcquiredBadge, PaintCap, SimilarTooltip, WishlistToggle, ColorSwatch } from './Common';
-import PaintEditModal from './PaintEditModal';
-import ImagePaintImport from './ImagePaintImport';
+import { PaintCap } from './Common';
+import KitDetail from './KitDetail';
 import KitFormModal, { emptyKitForm, newKitForm, kitFormFromKit, kitDataFromForm } from './KitFormModal';
 import { KIT_STATUSES, PRODUCT_TYPES, BUILD_LOCATIONS, normalizeKitStatus, showsPriority } from '../lib/constants';
 import { getSimilarPaints } from '../lib/matching';
-import { Box, AlertTriangle, MapPin, Pencil, ChevronDown, ChevronUp, X, Camera, Plus, GripVertical } from 'lucide-react';
+import { Box, AlertTriangle, MapPin, Pencil, ChevronRight, Plus, GripVertical, Sparkles } from 'lucide-react';
 
 const STATUS_CLASS = { 제작계획: 'plan', 작업중: 'wip', 촬영대기: 'photo', 제작완료: 'done' };
 
@@ -27,17 +26,30 @@ function SortableItem({ id, disabled, children }) {
 }
 
 export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManufacturers = [], paintManufacturers = [] }) {
-  const iconByManufacturer = new Map(paintManufacturers.map((m) => [m.name, m.iconUrl]));
   const kitIconByManufacturer = new Map(kitManufacturers.map((m) => [m.name, m.iconUrl]));
   const [editingKit, setEditingKit] = useState(null); // null | 'new' | kit
   const [kitForm, setKitForm] = useState(emptyKitForm);
-  const [expandedKitId, setExpandedKitId] = useState(null);
-  const [addMode, setAddMode] = useState(null); // null | 'search' | 'new'
-  const [searchQuery, setSearchQuery] = useState('');
-  const [editingPaintId, setEditingPaintId] = useState(null);
-  // paint 객체를 그대로 저장하지 않고 id로만 추적 → Firestore 실시간 업데이트가
-  // 모달에 즉시 반영됨 (유사도료 검증/삭제 버튼이 반응 없는 것처럼 보이던 문제 수정)
-  const editingPaint = editingPaintId ? byId.get(editingPaintId) || null : null;
+  // 킷 상세 화면 (목록 대신 표시). 휴대폰 뒤로가기로 목록에 돌아오도록 history에 한 단계 넣음
+  const [detailKitId, setDetailKitId] = useState(null);
+  const [listScrollY, setListScrollY] = useState(0);
+  const detailKit = detailKitId ? kits.find((k) => k.id === detailKitId) || null : null;
+  useEffect(() => {
+    const onPop = () => setDetailKitId(null);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  useEffect(() => {
+    if (!detailKitId) window.scrollTo(0, listScrollY);
+  }, [detailKitId]);
+  function openDetail(kitId) {
+    setListScrollY(window.scrollY);
+    window.history.pushState({ nbKitDetail: kitId }, '');
+    setDetailKitId(kitId);
+  }
+  function closeDetail() {
+    if (window.history.state?.nbKitDetail) window.history.back();
+    else setDetailKitId(null);
+  }
 
   // 목록 필터와 정렬
   const [statusFilter, setStatusFilter] = useState('제작계획');
@@ -80,49 +92,21 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
     for (const l of linked) await deleteItem('kitPaintLinks', l.id);
     await deleteItem('kits', kit.id);
     setEditingKit(null);
+    if (detailKitId === kit.id) closeDetail();
   }
 
   function linksForKit(kitId) {
     return kitPaintLinks.filter((l) => l.kitId === kitId);
   }
 
-  const searchCandidates = useMemo(() => {
-    if (!searchQuery.trim() || !expandedKitId) return [];
-    const q = searchQuery.trim().toLowerCase();
-    const linkedPaintIds = new Set(linksForKit(expandedKitId).map((l) => l.paintId));
-    return paints
-      .filter((p) => !linkedPaintIds.has(p.id))
-      .filter((p) => p.code.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [searchQuery, paints, kitPaintLinks, expandedKitId]);
-
-  async function attachPaint(kitId, paintId) {
-    await addItem('kitPaintLinks', { kitId, paintId, source: 'manual' });
-    setSearchQuery('');
-    setAddMode(null);
-  }
-
-  async function detachLink(link) {
-    await deleteItem('kitPaintLinks', link.id);
-  }
-
-  function handleNewPaintSaved(kitId, savedPaint) {
-    if (savedPaint) attachPaint(kitId, savedPaint.id);
-    setAddMode(null);
-  }
-
-  async function handleImageImportConfirm(kitId, createdPaints) {
-    for (const p of createdPaints) {
-      await addItem('kitPaintLinks', { kitId, paintId: p.id, source: 'image' });
-    }
-    setAddMode(null);
-  }
-
-  function acquisitionOf(links) {
+  // 확보 현황: "사용" 표시한 도료가 있으면 그것 기준, 없으면 가이드 도료 기준
+  function acquisitionOf(kit, links) {
+    const used = kit.usePaintIds || [];
+    const ids = used.length ? used : links.map((l) => l.paintId);
     let ok = 0;
     let total = 0;
-    for (const l of links) {
-      const p = byId.get(l.paintId);
+    for (const id of ids) {
+      const p = byId.get(id);
       if (!p) continue;
       total++;
       if (p.owned || getSimilarPaints(p, byId).some((x) => x.owned)) ok++;
@@ -184,6 +168,38 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
     } finally {
       setSavingOrder(false);
     }
+  }
+
+  const kitModal = editingKit && (
+    <KitFormModal
+      form={kitForm}
+      setForm={setKitForm}
+      kitManufacturers={kitManufacturers}
+      kits={kits}
+      sourceKit={editingKit === 'new' ? null : editingKit}
+      isNew={editingKit === 'new'}
+      onCancel={() => setEditingKit(null)}
+      onSave={saveKit}
+      onDelete={() => removeKit(editingKit)}
+    />
+  );
+
+  if (detailKit) {
+    return (
+      <div>
+        <KitDetail
+          kit={detailKit}
+          kitPaintLinks={kitPaintLinks}
+          paints={paints}
+          byId={byId}
+          paintManufacturers={paintManufacturers}
+          kitIconByManufacturer={kitIconByManufacturer}
+          onBack={closeDetail}
+          onEdit={openEditKit}
+        />
+        {kitModal}
+      </div>
+    );
   }
 
   return (
@@ -258,8 +274,8 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
       <div className="kit-list">
       {sortedKits.map((kit) => {
         const links = linksForKit(kit.id);
-        const isExpanded = expandedKitId === kit.id;
-        const acq = acquisitionOf(links);
+        const acq = acquisitionOf(kit, links);
+        const usedMode = (kit.usePaintIds || []).length > 0;
         const st = normalizeKitStatus(kit.status);
         const meta = [
           [kit.manufacturer, kit.scale].filter(Boolean).join(' '),
@@ -269,8 +285,8 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
         return (
           <SortableItem key={kit.id} id={kit.id} disabled={!dragEnabled || st !== '제작계획'}>
           {({ handleRef, handleProps }) => (
-          <div className={`kit-card ${isExpanded ? 'expanded' : ''}`}>
-            <div className="kit-card-main" onClick={() => setExpandedKitId(isExpanded ? null : kit.id)}>
+          <div className="kit-card">
+            <div className="kit-card-main" onClick={() => openDetail(kit.id)}>
               {showsPriority(st) && (
                 <div
                   ref={handleRef}
@@ -306,7 +322,7 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
                         <div className={`acq-fill ${acq.ok < acq.total ? 'partial' : ''}`} style={{ width: `${(acq.ok / acq.total) * 100}%` }} />
                       </div>
                       <span className="acq-label">
-                        도료 확보 {acq.ok}/{acq.total}
+                        {usedMode ? '사용 도료' : '가이드 도료'} 확보 {acq.ok}/{acq.total}
                       </span>
                     </div>
                   ) : (
@@ -319,6 +335,9 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
                       <AlertTriangle size={12} className="ico" aria-hidden="true" />확인 필요
                     </span>
                   )}
+                  {kit.aiRecommendation && (
+                    <span className="status-badge ai" title="AI 추천 도료 있음"><Sparkles size={12} className="ico" aria-hidden="true" />AI</span>
+                  )}
                   {kit.buildLocation && <span className="kit-loc"><MapPin size={12} className="ico" aria-hidden="true" />{kit.buildLocation}</span>}
                 </div>
               </div>
@@ -326,98 +345,10 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
                 <button className="icon-btn" aria-label="킷 수정" onClick={(e) => { e.stopPropagation(); openEditKit(kit); }}>
                   <Pencil size={16} className="ico" aria-hidden="true" />
                 </button>
-                <span className="icon-btn" aria-hidden="true">{isExpanded ? <ChevronUp size={18} className="ico" /> : <ChevronDown size={18} className="ico" />}</span>
+                <span className="icon-btn" aria-hidden="true"><ChevronRight size={18} className="ico" /></span>
               </div>
             </div>
 
-            {isExpanded && (
-              <div className="kit-detail">
-                {links.length === 0 && <div className="text-faint mt-4">아직 등록된 도료가 없습니다</div>}
-                {links.map((link) => {
-                  const p = byId.get(link.paintId);
-                  if (!p) return null;
-                  const similar = getSimilarPaints(p, byId);
-                  return (
-                    <div className="kit-paint-row" key={link.id}>
-                      <div
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', cursor: 'pointer' }}
-                        onClick={() => setEditingPaintId(p.id)}
-                      >
-                        <PaintCap manufacturer={p.manufacturer} iconUrl={iconByManufacturer.get(p.manufacturer)} />
-                        <ColorSwatch name={p.name} />
-                        <span className="code-text">{p.code}</span>
-                        <span className="text-dim">{p.name}</span>
-                        <OwnedBadge owned={p.owned} />
-                        <AcquiredBadge paint={p} similarPaints={similar} />
-                        <SimilarTooltip similarPaints={similar} />
-                        {!p.owned && (
-                          <WishlistToggle paint={p} onToggle={(paint, v) => updateItem('paints', paint.id, { wishlisted: v })} />
-                        )}
-                      </div>
-                      <button className="icon-btn" aria-label="연결 해제" onClick={() => detachLink(link)}>
-                        <X size={16} className="ico" aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {addMode === 'search' && (
-                  <div className="mt-8">
-                    <input
-                      placeholder="코드/이름으로 검색"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      autoFocus
-                    />
-                    {searchCandidates.map((c) => (
-                      <div className="flex-between mt-4" key={c.id}>
-                        <BrandChip manufacturer={c.manufacturer}>
-                          {c.code} {c.name}
-                        </BrandChip>
-                        <button className="btn sm primary" onClick={() => attachPaint(kit.id, c.id)}>
-                          연결
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {addMode === 'new' && (
-                  <PaintEditModal
-                    paint={null}
-                    allPaints={paints}
-                    byId={byId}
-                    manufacturers={paintManufacturers.map((m) => m.name)}
-                    manufacturerIcons={iconByManufacturer}
-                    onClose={(saved) => handleNewPaintSaved(kit.id, saved)}
-                  />
-                )}
-
-                {addMode === 'image' && (
-                  <ImagePaintImport
-                    paints={paints}
-                    manufacturers={paintManufacturers.map((m) => m.name)}
-                    manufacturerIcons={iconByManufacturer}
-                    onCancel={() => setAddMode(null)}
-                    onConfirm={(created) => handleImageImportConfirm(kit.id, created)}
-                  />
-                )}
-
-                {!addMode && (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                    <button className="btn sm" onClick={() => setAddMode('search')}>
-                      기존 도료 연결
-                    </button>
-                    <button className="btn sm" onClick={() => setAddMode('new')}>
-                      새 도료 만들기
-                    </button>
-                    <button className="btn sm" onClick={() => setAddMode('image')}>
-                      <Camera size={14} className="ico" aria-hidden="true" />이미지로 등록
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
           )}
           </SortableItem>
@@ -428,30 +359,7 @@ export default function KitManager({ kits, kitPaintLinks, paints, byId, kitManuf
       </SortableContext>
       </DndContext>
 
-      {editingPaint && (
-        <PaintEditModal
-          paint={editingPaint}
-          allPaints={paints}
-          byId={byId}
-          manufacturers={paintManufacturers.map((m) => m.name)}
-                    manufacturerIcons={iconByManufacturer}
-          onClose={() => setEditingPaintId(null)}
-        />
-      )}
-
-      {editingKit && (
-        <KitFormModal
-          form={kitForm}
-          setForm={setKitForm}
-          kitManufacturers={kitManufacturers}
-          kits={kits}
-          sourceKit={editingKit === 'new' ? null : editingKit}
-          isNew={editingKit === 'new'}
-          onCancel={() => setEditingKit(null)}
-          onSave={saveKit}
-          onDelete={() => removeKit(editingKit)}
-        />
-      )}
+      {kitModal}
     </div>
   );
 }

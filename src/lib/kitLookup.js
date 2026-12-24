@@ -52,11 +52,11 @@ function resultsToContext(results) {
     .join('\n\n');
 }
 
-/** Gemini Flash-Lite로 JSON 추출 (검색 도구 없음) */
-async function extractJson(prompt) {
+/** Gemini Flash-Lite로 JSON 추출 (검색 도구 없음). AI 추천 도료(aiRecommend.js)도 이 함수를 씀 */
+export async function extractJson(prompt, { temperature = 0.1 } = {}) {
   const body = {
     contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+    generationConfig: { temperature, responseMimeType: 'application/json' },
   };
   let res;
   let model;
@@ -72,6 +72,8 @@ async function extractJson(prompt) {
     if (res.status === 429) throw new Error(buildQuotaErrorMessage(errText, model));
     if (res.status === 503 || res.status === 500)
       throw new Error('Gemini 서버가 지금 붐벼서 응답하지 못했습니다(일시적). 1~2분 뒤 다시 시도해주세요. 검색 크레딧은 이미 사용되었습니다.');
+    if (res.status === 400 && /location is not supported/i.test(errText))
+      throw new Error('Gemini가 중계 서버의 접속 지역을 지원하지 않는다고 응답했습니다(User location is not supported). 중계 서버(Worker)의 실행 지역 설정을 확인해주세요.');
     throw new Error(`Gemini API 오류 (${res.status}). F12 Console의 [Gemini] 줄을 확인해주세요.`);
   }
   const data = await res.json();
